@@ -675,7 +675,7 @@ module Make(C:Config) (I:I) : S with module I = I
        * Fails with user error when t is not an array type
        * or in case of out-of-bound access
        *)
-      let scale_array_reference t loc os =
+      let array_byte_offset t loc os =
         let sz_elt,n_elts =
           match size_of_array t with
           | Some (a,b) -> (a,b)
@@ -686,12 +686,15 @@ module Make(C:Config) (I:I) : S with module I = I
         if os < 0 || os > n_elts then
           Warn.user_error
             "Out of bounds access on array %s" (pp_location_old loc) ;
+        MachSize.nbytes sz_elt * os
+
+      let scale_array_reference t loc os =
         if os = 0 then loc
         else
           match symbolic_data loc with
           | Some s ->
-              let s =
-                { s with Constant.offset = MachSize.nbytes sz_elt * os} in
+              let offset = array_byte_offset t loc os in
+              let s = Constant.{ s with offset } in
               of_symbolic_data s
           | _ -> (* Excluded by parsing *)
               Warn.fatal "Location %s is not global" (pp_location_old loc)
@@ -760,6 +763,24 @@ module Make(C:Config) (I:I) : S with module I = I
           I.V.Val (Constant.ConcreteVector cs)
 
       let build_state tenv bds =
+        (* Scale an array element index (as in x[i]) to a byte offset
+           x+sizeof(T)*j, where T is the vector type of x. *)
+        let scale_symbol = function
+          | Constant.Virtual s as sym ->
+              let base = of_symbolic_data {s with Constant.offset=0} in
+              begin match look_type tenv base with
+              | TestType.TyArray _ as ty ->
+                  let offset = array_byte_offset ty base s.Constant.offset in
+                  Constant.Virtual {s with Constant.offset}
+              | _ -> sym
+              end
+          | sym -> sym in
+        let scale_ss_cap =
+          let open Constant in
+          function
+          | I.V.Val (SSCap cap) ->
+              I.V.cstToV (SSCap (SSCap.map_symbol scale_symbol cap))
+          | v -> v in
         List.fold_left
           (fun st (loc,(t,v)) ->
             match (t,v) with
@@ -787,7 +808,7 @@ module Make(C:Config) (I:I) : S with module I = I
                   of_symbolic_data sym_data,(TestType.Ty array_prim,I.V.cstToV v))
                 vs in
               List.fold_left
-                (fun st (loc,(_,v))-> state_add_if_undefined st loc v)
+                (fun st (loc,(_,v))-> state_add_if_undefined st loc (scale_ss_cap v))
                 st
                 vs
             end
@@ -799,24 +820,10 @@ module Make(C:Config) (I:I) : S with module I = I
               Warn.user_error
                 "Unexpected scalar value %s, vector expected"
                 (I.V.pp_v v)
-            | _, I.V.Val(Constant.Symbolic(Constant.Virtual s)) ->
-              (*
-               * We might use array on the right-hand size like _ = s[offset], where
-               * offset depends on the size of the vector type in the initial state.
-               *)
-              begin
-                let offset = s.Constant.offset in
-                let base = {s with Constant.offset = 0} in
-                let rloc = of_symbolic_data base in
-                let v = match look_type tenv rloc with
-                  | TestType.TyArray _ as ty -> scale_array_reference ty rloc offset
-                  | _ -> of_symbolic_data s in
-                match symbolic_data v with
-                | Some s -> state_add_if_undefined st loc (I.V.cstToV (Constant.of_symbolic_data s))
-                | _ -> assert false
-              end
+            | _, I.V.Val (Constant.Symbolic (Constant.Virtual _ as sym)) ->
+                state_add_if_undefined st loc (I.V.cstToV (Constant.Symbolic (scale_symbol sym)))
             (* if we have a value, store it *)
-            | _, _ -> state_add_if_undefined st loc v)
+            | _, _ -> state_add_if_undefined st loc (scale_ss_cap v))
           State.empty bds
 
       let build_concrete_state bds =
@@ -852,7 +859,7 @@ module Make(C:Config) (I:I) : S with module I = I
           | Location_global
               (I.V.Val
                  (Concrete _|ConcreteVector _|ConcreteRecord _
-                 |Instruction _|Frozen _
+                 |Instruction _|Frozen _|SSCap _
                  |Tag _|PteVal _|AddrReg _))
             ->
               Warn.user_error

@@ -10,8 +10,8 @@ Successful GCSSS1, no VMSA.
 
   $ run_herd shadowstack GCSSS1-success.litmus
   digraph G {
-  eiid0 [label="a: R[y]*GCSq=y+1\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
-  eiid1 [label="b: W[y]*GCSq=x+5\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
+  eiid0 [label="a: R[y]*GCSq=SSCap(y,valid)\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
+  eiid1 [label="b: W[y]*GCSq=SSCap(x,in-progress)\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
   eiid4 [label="e: R0:X0q=y (addr)\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
   eiid5 [label="f: Branching(pred)(Valid([y]))\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
   eiid6 [label="g: R0:GCSPR_EL1q=x (data)\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
@@ -33,8 +33,8 @@ Successful GCSSS1 under VMSA.
   $ run_herd shadowstack,vmsa GCSSS1-success.litmus
   digraph G {
   eiid0 [label="a: R[PTE(y)]NExpq=(oa:PA(y))\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
-  eiid1 [label="b: R[PA(y)]*GCSq=y+1\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
-  eiid2 [label="c: W[PA(y)]*GCSq=x+5\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
+  eiid1 [label="b: R[PA(y)]*GCSq=SSCap(y,valid)\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
+  eiid2 [label="c: W[PA(y)]*GCSq=SSCap(x,in-progress)\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
   eiid7 [label="h: R0:X0q=y (addr)\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
   eiid8 [label="i: Branching(pred)(valid:1 && af:1 && db:1)\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
   eiid9 [label="j: Branching(pred)(Valid([y]))\lproc:P0 poi:0\lGCSSS1 X0", shape="box", color="blue"];
