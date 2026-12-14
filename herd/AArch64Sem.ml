@@ -3800,7 +3800,9 @@ Arguments:
         let make_inprogress = set_cap (V.intToV 0x5) (V.intToV 0x7)
 
         let read ac an a ii = do_read_mem_ret quad an AArch64Explicit.(NExp GCS) ac a ii
-        and write ac an a v ii = do_write_mem quad an AArch64Explicit.(NExp GCS) ac a v ii
+        let write ac an a v ii = do_write_mem quad an AArch64Explicit.(NExp GCS) ac a v ii
+        let read' ii ac an a = read ac an a ii
+        let write' ii ac an a v = write ac an a v ii
 
         let bind_data_gcspr m ii =
           let open AArch64Base in
