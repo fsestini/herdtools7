@@ -3769,14 +3769,15 @@ Arguments:
 (* Guarded Control Stack *)
 (*************************)
       module GCSSem = struct
-        let base_mk_fault = mk_fault
+        let fault check ii =
+          let elr = get_instr_label ii.A.proc ii in
+          let ft = Some (FaultType.AArch64.GCSCheck check) in
+          set_elr_el1 elr ii >>| mk_fault None Dir.R Annot.N ii ft None
+          >>! B.fault [AArch64Base.elr_el1, elr]
 
-        let lift_fault dir txt ft ii =
-          let>* () = commit_pred_txt txt ii in
-          let lbl_v = get_instr_label ii.A.proc ii in
-          let* () = set_elr_el1 lbl_v ii
-          and* () = base_mk_fault None dir Annot.N ii ft None in
-          M.ignore () >>! B.fault [AArch64Base.elr_el1, lbl_v]
+        let lift_fault ~cond check ii =
+          let>* () = commit_pred_txt (Some cond) ii in
+          fault check ii
 
         let get_cap mask v =
           M.op1 Op.Offset v >>= M.op Op.And mask
@@ -3883,9 +3884,7 @@ Arguments:
               and* () = write_reg rA addr ii in
               B.nextSetT rA addr in
             let mno =
-              let open FaultType.AArch64 in
-              let ft = Some (GCSCheck POPM) in
-              GCSSem.lift_fault Dir.R (Some "PCAligned") ft ii in
+              GCSSem.lift_fault ~cond:"PCAligned" FaultType.AArch64.POPM ii in
             let* is_aligned =
               let* cap =
                 let mask = V.intToV 0x3 in
@@ -3967,9 +3966,7 @@ Arguments:
                 do_indirect_jump test bds i ii target in
               M.unitT b
             and mno =
-              let open FaultType.AArch64 in
-              let ft = Some (GCSCheck PRET) in
-              GCSSem.lift_fault Dir.R (Some "GCSCheck PRET") ft ii in
+              GCSSem.lift_fault ~cond:"GCSCheck PRET" FaultType.AArch64.PRET ii in
             M.choiceT gcs_check (mok target) mno in
           if Access.is_physical ac then
             M.bind_ctrldata ma (do_gcs_read ac)
@@ -4130,8 +4127,7 @@ Arguments:
         let* notvalid = M.op Op.Ne cap inprogress in
         let mno =
           with_data_from mread_outgoing
-            (GCSSem.lift_fault Dir.R (Some "GCS Data Check")
-              (Some FaultType.AArch64.(GCSCheck SS2)) ii)
+            (GCSSem.lift_fault ~cond:"GCS Data Check" FaultType.AArch64.SS2 ii)
         in
         M.choiceT notvalid mno mok
 
