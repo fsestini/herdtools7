@@ -318,6 +318,9 @@ module Make
         | _ ->
             write_reg r v ii >>= fun () -> M.unitT v
 
+      let write_reg_next ii r v =
+        write_reg_dest r v ii >>= B.nextSetT r
+
       let write_nzcv (n, z, c, v) ii =
         let reg_n = AArch64.(PState PSTATE.N)
         and reg_z = AArch64.(PState PSTATE.Z)
