@@ -3996,6 +3996,10 @@ Arguments:
 
       let ( let@ ) = ( @@ )
 
+      let bind_data_order ~data ~order k =
+        let@ _ = M.order_input_next order in
+        M.data_input_next data k
+
       let gcsss1 r ii =
         let open AArch64Base in
         let gcspr = SysReg GCSPR_EL1 in
@@ -4003,62 +4007,38 @@ Arguments:
 
         let ss1_memop outcome ac ma _ =
           let* _, maddr = M.delay ma in
-          let mread =
-            M.bind_ctrldata_second_outputs maddr (fun addr ->
-              GCSSem.read ac Annot.X addr ii)
+          let* actual, mread =
+            M.bind_mem_read ~addr:maddr (GCSSem.read' ii ac Annot.X) |> M.delay
           in
-          let* actual, mread = M.delay mread in
           let* expected = GCSSem.make_valid incoming in
 
           let commit =
-            let@ _ = M.data_input_next mread_incoming_ptr in
-            let@ _ = M.data_input_next mread in
-            commit_pred_txt (Some (Printf.sprintf "Valid([%s])" (V.pp_v incoming))) ii
+            let cond = Printf.sprintf "Valid([%s])" (V.pp_v incoming) in
+            M.data_input_next (mread_incoming_ptr >>| mread)
+              (fun _ -> commit_pred_txt (Some cond) ii)
           in
-          let* (), mcommit = M.delay commit in
-
-          let mread_outgoing_ptr =
-            let@ () = M.control_input_next mcommit in
-            read_reg_data gcspr ii
+          let@ () = M.bind_control_set_input_first commit in
+          let gcs_write data =
+            M.bind_mem_write ~addr:maddr ~data (GCSSem.write' ii ac Annot.X)
           in
-          let* _, mread_outgoing_ptr = M.delay mread_outgoing_ptr in
-          let gcs_write mv =
-            let@ addr = M.bind_ctrldata maddr in
-            let@ value = M.data_input_next mv in
-            let@ () = M.control_input_next mcommit in
-            GCSSem.write ac Annot.X addr value ii
-          in
-          let update_gcspr =
-            let@ _ = M.bind_order mread_outgoing_ptr in
-            let@ incoming = M.data_input_next mread_incoming_ptr in
-            let@ () = M.control_input_next mcommit in
-            let* () = write_reg gcspr incoming ii in
-            B.nextSetT gcspr incoming
-          in
-          let fault =
-            let elr = get_instr_label ii.A.proc ii in
-            let ft = Some FaultType.AArch64.(GCSCheck SS1) in
-            let@ () = M.control_input_next mcommit in
-            set_elr_el1 elr ii >>| mk_fault None Dir.R Annot.N ii ft None
-              >>! B.fault [AArch64Base.elr_el1, elr]
-          in
-
+          let ss1_fault = GCSSem.fault FaultType.AArch64.SS1 ii in
           let* _, branch =
             match outcome with
             | `Success ->
                 let* () = M.eqT actual expected in
+                let@ _, mread_outgoing_ptr = M.delay_input (read_reg_data gcspr ii) in
                 let mv = mread_outgoing_ptr >>= GCSSem.make_inprogress in
+                let update_gcspr =
+                  bind_data_order ~data:mread_incoming_ptr ~order:mread_outgoing_ptr
+                    (write_reg_next ii gcspr)
+                in
                 gcs_write mv >>| update_gcspr
             | `FaultWithWriteback ->
                 let* () = M.neqT actual expected in
-                gcs_write mread >>| fault
+                gcs_write mread >>| ss1_fault
             | `FaultWithoutWriteback ->
                 let* () = M.neqT actual expected in
-                let noact =
-                  let@ () = M.control_input_next mcommit in
-                  M.mk_singleton_es Act.NoAction ii
-                in
-                noact >>| fault
+                M.mk_singleton_es Act.NoAction ii >>| ss1_fault
           in
           M.unitT branch
         in
