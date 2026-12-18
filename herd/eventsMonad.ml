@@ -184,7 +184,7 @@ Monad type:
    It proves convenient to express complex dependencies.
    Not compatible with speculation *)
 
-    let delay_kont
+    let do_delay_kont
         = fun tag (m:'a t) kont (eiid:eid) ->
           let eiid,(acts,specs) = m eiid in
           assert (specs=None) ;
@@ -196,12 +196,20 @@ Monad type:
                   end ;
                let delayed : 'a t =
                   fun eiid -> eiid,(Evt.singleton (v,cls,es),None) in
-                let eiid,(acts2,specs) = kont v delayed eiid in
+                let eiid,(acts2,specs) = kont es v delayed eiid in
                 assert (specs=None) ;
                 let acts = Evt.union acts acts2 in
                 eiid,acts)
               acts (eiid,Evt.empty) in
           eiid,(acts,None)
+
+    let delay_kont tag m kont = do_delay_kont tag m (fun _ -> kont)
+
+    let delay_input m kont =
+      do_delay_kont "delay_input" m (fun es v delayed ->
+        let restore = E.restore_input es in
+        map_elt (fun (w,cls,result) -> w,cls,restore result)
+          (kont (v,delayed)))
 
     let delay (m:'a t) eiid =
       delay_kont "delay" m (fun v delayed -> unitT (v,delayed)) eiid
@@ -321,6 +329,14 @@ Monad type:
           acts1 acts2 (eiid,Evt.empty) in
       eiid,(acts,None)
 
+    let bind_mem_write ~addr ~data write =
+      let combine addr data write = E.mem_write_comp ~addr ~data write in
+      comp_comp combine addr data write
+
+    let bind_mem_read ~addr read =
+      let combine addr read = Some (E.mem_read_comp ~addr read) in
+      data_comp combine addr read
+
     let bind_ctrldata_data m1 m2 m3 eiid =
       comp_comp E.bind_ctrldata_data m1 m2 m3 eiid
 
@@ -336,6 +352,8 @@ Monad type:
     let bind_ctrl_first_outputs s f = data_comp E.bind_ctrl_first_outputs s f
 
     let bind_order s f = data_comp E.bind_order s f
+
+    let order_input_next s f = data_comp E.order_input_next s f
 
     let bind_order_set_input_first s f =
       data_comp E.bind_order_set_input_first s f

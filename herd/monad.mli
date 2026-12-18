@@ -56,6 +56,13 @@ module type S =
     val delay_kont : string -> 'a t -> ('a -> 'a t -> 'b t) -> 'b t
     val delay : 'a t -> ('a * 'a t) t
 
+    val delay_input : 'a t -> ('a * 'a t -> 'b t) -> 'b t
+    (** [delay_input m k] passes the same pair as [delay m] to [k].
+        In each result of [k], any ordinary inputs of [m] present in
+        that result are also exposed to enclosing control dependencies.
+        Unused events are never added. Like [delay], this requires
+        non-speculative computations. *)
+
     val set_standard_input_output : 'a t -> 'a t
 
     (* [restrict constraints] is an empty monad with the constraints [constraints] *)
@@ -129,6 +136,23 @@ module type S =
         and stored explicitly, rather than inferred from the merged
         structure. If both components are empty, inputs remain [None]. *)
 
+    (** {2 Memory accesses}
+
+        Data dependencies target the memory reads or writes in the
+        continuation. Address checks also control its inputs.
+        These combinators assume non-speculative computations. *)
+
+    val bind_mem_write :
+      addr:'a t -> data:'b t -> ('a -> 'b -> 'c t) -> 'c t
+    (** [bind_mem_write ~addr ~data write] evaluates [addr] and [data]
+        independently and passes both to [write]. The result exposes the
+        ordinary inputs of [write] and no data inputs. Supply all data
+        dependencies through [addr] and [data]. *)
+
+    val bind_mem_read : addr:'a t -> ('a -> 'b t) -> 'b t
+    (** [bind_mem_read ~addr read] exposes the data and control outputs
+        of [read] after passing it the address computed by [addr]. *)
+
     (* Hybrid composition m1 m2 m3, m1 -ctrl+data-> m3 and m2 -data-> m3.
        ctrl+data -> ctrl from maximal commit evts + data from
        monad output *)
@@ -149,6 +173,10 @@ module type S =
 
     (* Same as [>>=] but with order deps instead of data between the arguments. *)
     val bind_order : 'a t -> ('a -> 'b t) -> 'b t
+
+    val order_input_next : 'a t -> ('a -> 'b t) -> 'b t
+    (** Like [bind_order], exposing only the continuation's ordinary and
+        data inputs, and its data and control outputs. *)
 
     val bind_order_set_input_first : 'a t -> ('a -> 'b t) -> 'b t
     (** Like [bind_order], with ordinary and data inputs selected and made
