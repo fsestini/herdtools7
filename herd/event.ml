@@ -322,6 +322,10 @@ val same_instance : event -> event -> bool
 (******************)
   val union_comp : event_structure -> event_structure -> event_structure
 
+  val restore_input : event_structure -> event_structure -> event_structure
+  (** [restore_input source result] adds the ordinary inputs of [source]
+      that occur in [result] to the ordinary inputs of [result]. *)
+
 (************************)
 (* Parallel composition *)
 (************************)
@@ -421,6 +425,32 @@ val same_instance : event -> event -> bool
 (* Custom compositions *)
 (***********************)
 
+  val mem_write_comp :
+    addr:event_structure -> data:event_structure ->
+    event_structure -> event_structure
+  (** [mem_write_comp ~addr ~data write] composes [addr] and [data]
+      in parallel and adds the following dependencies:
+      - Data dependencies from the outputs of [addr] and [data] to the
+        memory writes in [write].
+      - Control dependencies from the commits among the control outputs
+        of [addr] to the inputs of [write].
+
+      The ordinary inputs are those of [write]. The composition has no
+      data inputs. Data outputs are determined as in the sequential data
+      composition of [data] and [write]. *)
+
+  val mem_read_comp :
+    addr:event_structure ->
+    event_structure -> event_structure
+  (** [mem_read_comp ~addr read] adds the following dependencies:
+      - Data dependencies from the outputs of [addr] to the memory
+        reads in [read].
+      - Control dependencies from the commits among the control outputs
+        of [addr] to the inputs of [read].
+
+      Inputs are determined as in the sequential composition of [addr]
+      and [read]. Both data and control outputs are those of [read]. *)
+
 (* Compose three structures s1 s2 and s3 with s1-ctrl+data->s3
      and s2-data->s3 *)
   val bind_ctrldata_data :
@@ -444,6 +474,11 @@ val same_instance : event -> event -> bool
 (* Order composition, same as [=*$=] but with order dependencies instead of data. *)
   val bind_order :
       event_structure -> event_structure -> event_structure option
+
+  val order_input_next :
+      event_structure -> event_structure -> event_structure option
+  (** Like [bind_order], exposing the inputs and outputs of the second
+      component. *)
 
   val bind_order_set_input_first :
       event_structure -> event_structure -> event_structure option
@@ -1075,6 +1110,13 @@ module Make  (C:Config) (AI:Arch_herd.S) (Act:Action.S with module A = AI) :
       | None ->
          min_evts es.events  (iico es)
       | Some evts -> evts
+
+    let restore_input source =
+      let inputs = minimals source in
+      fun result ->
+        let used = EventSet.inter inputs result.events in
+        if EventSet.is_empty used then result
+        else { result with input = Some (EventSet.union used (minimals result)) }
 
     let minimals_no_spurious es =
       EventSet.filter
@@ -1780,6 +1822,40 @@ module Make  (C:Config) (AI:Arch_herd.S) (Act:Action.S with module A = AI) :
        aligned = es1.aligned @ es2.aligned @ es3.aligned;
       }
 
+    (* Select targets in the operation alone. Sources can themselves contain
+       events of the same kind, especially after a delayed computation. *)
+    let mem_access_comp ~addr ~sources ~targets ~inputs r =
+      { r with
+        intra_causality_data =
+          EventRel.union r.intra_causality_data
+            (EventRel.cartesian sources targets);
+        intra_causality_control =
+          EventRel.union r.intra_causality_control
+            (EventRel.cartesian (get_ctrl_output_commits addr) inputs);
+      }
+
+    let mem_write_comp ~addr ~data write =
+      let inputs = minimals write in
+      let sources = EventSet.union (get_output addr) (get_output data) in
+      let r = mem_access_comp ~addr ~sources ~inputs
+          ~targets:(mem_stores_of write.events) (union3 addr data write) in
+      { r with
+        input = Some inputs;
+        data_input = Some EventSet.empty;
+        output = sequence_data_output data write;
+      }
+
+    let mem_read_comp ~addr read =
+      let r = mem_access_comp ~addr ~sources:(get_output addr)
+          ~inputs:(minimals read) ~targets:(mem_loads_of read.events)
+          (union addr read) in
+      { r with
+        input = seq_input addr read;
+        data_input = seq_data_input addr read;
+        output = Some (get_output read);
+        ctrl_output = Some (get_ctrl_output read);
+      }
+
 (*  Build es1 -ctrl+data-> es3 <-data- es2 monad.
     Notice the contrast in output definition of es1 and es2
     (maximals_commits vs. get_output) *)
@@ -1857,6 +1933,17 @@ module Make  (C:Config) (AI:Arch_herd.S) (Act:Action.S with module A = AI) :
           (EventRel.cartesian (get_output es1) (minimals es2))
       in
       Some { r with intra_causality_order }
+
+    let order_input_next es1 es2 =
+      Option.map
+        (fun r ->
+          { r with
+            input = force_input "Next" es1 es2;
+            data_input = force_data_input es2;
+            output = Some (get_output es2);
+            ctrl_output = Some (get_ctrl_output es2);
+          })
+        (bind_order es1 es2)
 
     let bind_order_set_input_first es1 es2 =
       Option.map
